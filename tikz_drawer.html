@@ -1,0 +1,671 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TikZ Zeichner</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,sans-serif;background:#f5f5f2;color:#1a1a18;overflow:hidden}
+#app{display:flex;height:100vh}
+#left{display:flex;flex-direction:column;flex:1;min-width:0}
+#toolbar{display:flex;align-items:center;gap:5px;padding:7px 10px;border-bottom:1px solid #ddd;flex-wrap:wrap;background:#fafaf8;flex-shrink:0}
+.tool-btn{padding:4px 11px;font-size:12px;border:1px solid #ccc;border-radius:6px;background:#fff;cursor:pointer;color:#1a1a18;transition:background 0.1s;white-space:nowrap}
+.tool-btn:hover{background:#eee}
+.tool-btn.active{background:#dbeafe;color:#1e40af;border-color:#93c5fd}
+#canvas-wrap{flex:1;position:relative;overflow:hidden;background:#fff}
+canvas{display:block;width:100%;height:100%}
+#right{width:300px;border-left:1px solid #ddd;display:flex;flex-direction:column;background:#fff;flex-shrink:0}
+#code-header{padding:8px 12px;font-size:12px;font-weight:500;color:#555;border-bottom:1px solid #ddd;background:#fafaf8;display:flex;justify-content:space-between;align-items:center;flex-shrink:0}
+#copy-btn{padding:3px 10px;font-size:11px;border:1px solid #ccc;border-radius:6px;background:#fff;cursor:pointer;color:#555}
+#copy-btn:hover{background:#eee}
+#tikz-code{flex:1;padding:12px;font-family:'Courier New',monospace;font-size:11px;color:#1a1a18;overflow-y:auto;white-space:pre;line-height:1.7}
+#label-input{display:none;position:absolute;border:1.5px solid #4a7fd4;border-radius:5px;padding:4px 8px;font-size:13px;background:#fff;color:#1a1a18;z-index:20;width:140px;box-shadow:0 2px 8px rgba(0,0,0,0.15)}
+#caption-input{display:none;position:absolute;border:1.5px solid #e07a3a;border-radius:5px;padding:4px 8px;font-size:13px;background:#fff;color:#1a1a18;z-index:20;width:220px;box-shadow:0 2px 8px rgba(0,0,0,0.15)}
+#status{padding:4px 12px;font-size:11px;color:#888;border-top:1px solid #ddd;background:#fafaf8;flex-shrink:0}
+#zoom-info{padding:4px 12px;font-size:11px;color:#aaa;border-bottom:1px solid #ddd;background:#fafaf8;flex-shrink:0}
+.sep{width:1px;height:18px;background:#ddd;margin:0 2px;flex-shrink:0}
+h1{padding:8px 12px;font-size:14px;font-weight:600;color:#333;border-bottom:1px solid #ddd;background:#fafaf8;letter-spacing:0.01em;flex-shrink:0}
+select.tool-select{padding:3px 5px;font-size:11px;border:1px solid #ccc;border-radius:6px;background:#fff;cursor:pointer;color:#1a1a18}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="left">
+    <div id="toolbar">
+      <button class="tool-btn active" id="t-line" onclick="setTool('line')">Linie</button>
+      <button class="tool-btn" id="t-arrow" onclick="setTool('arrow')">Pfeil →</button>
+      <button class="tool-btn" id="t-dblarrow" onclick="setTool('dblarrow')">Pfeil ↔</button>
+      <button class="tool-btn" id="t-dashed" onclick="setTool('dashed')">Gestrichelt</button>
+      <button class="tool-btn" id="t-angle" onclick="setTool('angle')">Winkel</button>
+      <button class="tool-btn" id="t-rightangle" onclick="setTool('rightangle')">Rechter Winkel</button>
+      <button class="tool-btn" id="t-label" onclick="setTool('label')">Label</button>
+      <button class="tool-btn" id="t-point" onclick="setTool('point')">Punkt</button>
+      <div class="sep"></div>
+      <button class="tool-btn" id="t-select" onclick="setTool('select')">✎ Auswahl</button>
+      <button class="tool-btn" id="t-delete" onclick="setTool('delete')">✕ Löschen</button>
+      <div class="sep"></div>
+      <button class="tool-btn" onclick="undo()">↩</button>
+      <button class="tool-btn" onclick="clearAll()">✕ Leeren</button>
+      <button class="tool-btn" onclick="resetZoom()">⊙ Zoom reset</button>
+      <div class="sep"></div>
+      <label style="font-size:11px;color:#777;display:flex;align-items:center;gap:4px;cursor:pointer">
+        <input type="checkbox" id="snap-grid" checked onchange="redraw()"> Raster
+      </label>
+      <select class="tool-select" id="grid-size" onchange="changeGridSize()" title="Rastergröße">
+        <option value="1" selected>1</option>
+        <option value="0.5">0,5</option>
+        <option value="0.25">0,25</option>
+      </select>
+      <div class="sep"></div>
+      <button class="tool-btn" onclick="promptCaption()" title="Figure-Caption setzen">📝 Caption</button>
+    </div>
+    <div id="zoom-info">Zoom: 100% &nbsp;|&nbsp; Mausrad zum Zoomen &nbsp;|&nbsp; Mittlere Maustaste / Alt+Drag zum Verschieben</div>
+    <div id="canvas-wrap">
+      <canvas id="c"></canvas>
+      <input id="label-input" type="text" placeholder="Label (z.B. \alpha) – Enter bestätigt" />
+      <input id="caption-input" type="text" placeholder="Caption eingeben – Enter bestätigt" />
+    </div>
+    <div id="status">Werkzeug: Linie &nbsp;|&nbsp; Klick + Ziehen zum Zeichnen</div>
+  </div>
+  <div id="right">
+    <h1>TikZ-Code</h1>
+    <div id="code-header">
+      Direkt in LaTeX einfügen
+      <button id="copy-btn" onclick="copyCode()">Kopieren</button>
+    </div>
+    <div id="tikz-code"></div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const wrap = document.getElementById('canvas-wrap');
+const statusEl = document.getElementById('status');
+const zoomInfoEl = document.getElementById('zoom-info');
+const codeEl = document.getElementById('tikz-code');
+const labelInp = document.getElementById('label-input');
+const captionInp = document.getElementById('caption-input');
+
+// State
+let tool = 'line';
+let objects = [];
+let drawing = false;
+let startX, startY, curX, curY;
+let pendingAngle = null;
+let pendingAngleStep = 0;
+let selectedObj = null;
+let dpr = window.devicePixelRatio || 1;
+let figureCaption = '';
+
+// Zoom / pan
+let zoom = 1;
+let panX = 0, panY = 0;
+let isPanning = false;
+let panStartMX, panStartMY, panStartPX, panStartPY;
+
+// Grid
+const BASE_GRID = 25; // world pixels per 1 unit
+let gridStep = 1;     // snap step in units (1, 0.5, 0.25)
+
+function snapStep() { return BASE_GRID * gridStep; }
+
+function changeGridSize() {
+  gridStep = parseFloat(document.getElementById('grid-size').value);
+  redraw();
+}
+
+// Resize
+function resize() {
+  dpr = window.devicePixelRatio || 1;
+  const r = wrap.getBoundingClientRect();
+  canvas.width  = r.width  * dpr;
+  canvas.height = r.height * dpr;
+  redraw();
+}
+
+// Coordinate transforms
+// All internal coords (panX/Y, worldToCanvas) are in CSS pixels.
+// ctx.setTransform(dpr,...) in redraw() handles the physical pixel scaling.
+function screenToWorld(sx, sy) {
+  const r = wrap.getBoundingClientRect();
+  const cx = (sx - r.left);  // CSS pixels relative to canvas
+  const cy = (sy - r.top);
+  return [(cx / zoom - panX), (cy / zoom - panY)];
+}
+function worldToCanvas(wx, wy) {
+  // Returns CSS pixels (ctx is scaled by dpr via setTransform)
+  return [(wx + panX) * zoom, (wy + panY) * zoom];
+}
+function snap(v) {
+  if (document.getElementById('snap-grid').checked) {
+    const step = snapStep();
+    return Math.round(v / step) * step;
+  }
+  return v;
+}
+function getWorldPos(e) {
+  let [wx, wy] = screenToWorld(e.clientX, e.clientY);
+  return [snap(wx), snap(wy)];
+}
+function worldToDOM(wx, wy) {
+  const r = wrap.getBoundingClientRect();
+  // worldToCanvas returns CSS pixels, use directly for overlay positioning
+  const [cx, cy] = worldToCanvas(wx, wy);
+  return [r.left + cx, r.top + cy];
+}
+function toTikz(px) {
+  return parseFloat((px / BASE_GRID).toFixed(4)).toString();
+}
+function tikzCoord(x, y) {
+  return '(' + toTikz(x) + ',' + toTikz(-y) + ')';
+}
+
+// Zoom & Pan
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.1 : 1/1.1;
+  const r = wrap.getBoundingClientRect();
+  const mx = (e.clientX - r.left);  // CSS pixels
+  const my = (e.clientY - r.top);
+  panX = mx / (zoom * factor) - mx / zoom + panX;
+  panY = my / (zoom * factor) - my / zoom + panY;
+  zoom *= factor;
+  zoom = Math.max(0.1, Math.min(10, zoom));
+  zoomInfoEl.textContent = `Zoom: ${Math.round(zoom*100)}%  |  Mausrad zum Zoomen  |  Alt+Drag oder Mittelklick zum Verschieben`;
+  redraw();
+}, {passive: false});
+
+canvas.addEventListener('mousedown', e => {
+  if (e.button === 1 || (e.button === 0 && e.altKey)) {
+    e.preventDefault();
+    isPanning = true;
+    panStartMX = e.clientX; panStartMY = e.clientY;
+    panStartPX = panX;      panStartPY = panY;
+    canvas.style.cursor = 'grab';
+    return;
+  }
+  handleDrawMousedown(e);
+});
+canvas.addEventListener('mousemove', e => {
+  if (isPanning) {
+    const r = wrap.getBoundingClientRect();
+    const dx = (e.clientX - panStartMX);  // CSS pixels
+    const dy = (e.clientY - panStartMY);
+    panX = panStartPX + dx / zoom;
+    panY = panStartPY + dy / zoom;
+    redraw(); return;
+  }
+  if (!drawing) return;
+  const [wx, wy] = getWorldPos(e);
+  curX = wx; curY = wy;
+  redraw(); drawPreview();
+});
+canvas.addEventListener('mouseup', e => {
+  if (isPanning) { isPanning = false; canvas.style.cursor = 'crosshair'; return; }
+  handleDrawMouseup(e);
+});
+canvas.addEventListener('mouseleave', e => {
+  if (isPanning) { isPanning = false; canvas.style.cursor = 'crosshair'; }
+});
+
+function resetZoom() {
+  zoom = 1; panX = 0; panY = 0;
+  zoomInfoEl.textContent = 'Zoom: 100%  |  Mausrad zum Zoomen  |  Alt+Drag oder Mittelklick zum Verschieben';
+  redraw();
+}
+
+// Tool logic
+function setTool(t) {
+  tool = t;
+  document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+  const btn = document.getElementById('t-' + t);
+  if (btn) btn.classList.add('active');
+  pendingAngle = null; pendingAngleStep = 0;
+  selectedObj = null;
+  const msgs = {
+    line:       'Linie: Klick + Ziehen',
+    arrow:      'Pfeil: Klick + Ziehen (Richtung = Pfeilspitze)',
+    dblarrow:   'Doppelpfeil: Klick + Ziehen',
+    dashed:     'Gestrichelt: Klick + Ziehen',
+    angle:      'Winkel: 3× klicken — Schenkel 1 → Scheitel → Schenkel 2',
+    rightangle: 'Rechter Winkel: Klick = Scheitelposition, Ziehen = Richtung des 1. Schenkels',
+    label:      'Label: Klick → Text eingeben → Enter',
+    point:      'Punkt: Klick setzt Punkt, dann Label eingeben → Enter',
+    select:     'Auswahl: Objekt anklicken → Label bearbeiten → Enter',
+    delete:     'Löschen: Objekt anklicken zum Entfernen',
+  };
+  statusEl.textContent = msgs[t] || t;
+  redraw();
+}
+
+function handleDrawMousedown(e) {
+  if (e.button !== 0) return;
+  const [wx, wy] = getWorldPos(e);
+  if (tool === 'label') { showLabelInput(wx, wy, 'label'); return; }
+  if (tool === 'point') {
+    objects.push({type:'point', x:wx, y:wy});
+    redraw(); updateCode();
+    showLabelInput(wx, wy, 'pointlabel', objects.length-1);
+    return;
+  }
+  if (tool === 'angle') {
+    if (!pendingAngle) {
+      pendingAngle = [{x:wx,y:wy}]; pendingAngleStep = 1;
+      statusEl.textContent = 'Winkel: Scheitel klicken';
+    } else if (pendingAngleStep === 1) {
+      pendingAngle.push({x:wx,y:wy}); pendingAngleStep = 2;
+      statusEl.textContent = 'Winkel: 2. Schenkel klicken';
+    } else {
+      pendingAngle.push({x:wx,y:wy});
+      const [p1,apex,p2] = pendingAngle;
+      showLabelInputForAngle(p1, apex, p2);
+      pendingAngleStep = 0;
+    }
+    redraw(); return;
+  }
+  if (tool === 'select') {
+    selectedObj = hitTest(wx, wy);
+    if (selectedObj) showLabelInputOnObj(selectedObj);
+    redraw(); return;
+  }
+  if (tool === 'delete') {
+    const hit = hitTest(wx, wy);
+    if (hit) { objects.splice(objects.indexOf(hit), 1); redraw(); updateCode(); }
+    return;
+  }
+  drawing = true;
+  startX = wx; startY = wy; curX = wx; curY = wy;
+}
+
+function handleDrawMouseup(e) {
+  if (!drawing) return;
+  drawing = false;
+  const [wx, wy] = getWorldPos(e);
+  const dx = wx - startX, dy = wy - startY;
+  if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+  objects.push({type:tool, x1:startX, y1:startY, x2:wx, y2:wy});
+  redraw(); updateCode();
+}
+
+// Caption
+function promptCaption() {
+  const r = wrap.getBoundingClientRect();
+  captionInp.style.left = Math.round(r.width/2 - 110) + 'px';
+  captionInp.style.top  = '10px';
+  captionInp.style.display = 'block';
+  captionInp.value = figureCaption;
+  setTimeout(() => { captionInp.focus(); captionInp.select(); }, 10);
+}
+captionInp.addEventListener('keydown', e => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    figureCaption = captionInp.value;
+    captionInp.style.display = 'none';
+    updateCode();
+  }
+  if (e.key === 'Escape') captionInp.style.display = 'none';
+});
+
+// Label input
+function positionLabelInput(wx, wy) {
+  const [dx, dy] = worldToDOM(wx, wy);
+  const r = wrap.getBoundingClientRect();
+  labelInp.style.left = Math.max(4, Math.min(r.width - 150, dx - r.left - 70)) + 'px';
+  labelInp.style.top  = Math.max(4, dy - r.top - 16) + 'px';
+}
+function showLabelInput(wx, wy, mode, idx) {
+  positionLabelInput(wx, wy);
+  labelInp.style.display = 'block';
+  labelInp.value = '';
+  labelInp.dataset.mode = mode;
+  labelInp.dataset.wx = wx; labelInp.dataset.wy = wy;
+  if (idx !== undefined) labelInp.dataset.objIdx = idx;
+  setTimeout(() => labelInp.focus(), 10);
+}
+function showLabelInputForAngle(p1, apex, p2) {
+  positionLabelInput(apex.x, apex.y - 40/zoom*dpr);
+  labelInp.style.display = 'block';
+  labelInp.value = '';
+  labelInp.dataset.mode = 'angle';
+  labelInp.dataset.p1x = p1.x; labelInp.dataset.p1y = p1.y;
+  labelInp.dataset.apx = apex.x; labelInp.dataset.apy = apex.y;
+  labelInp.dataset.p2x = p2.x; labelInp.dataset.p2y = p2.y;
+  setTimeout(() => labelInp.focus(), 10);
+}
+function showLabelInputOnObj(obj) {
+  let cx = obj.x1 !== undefined ? (obj.x1+obj.x2)/2 : obj.x;
+  let cy = obj.y1 !== undefined ? (obj.y1+obj.y2)/2 : obj.y;
+  positionLabelInput(cx, cy);
+  labelInp.style.display = 'block';
+  labelInp.value = obj.label || '';
+  labelInp.dataset.mode = 'editlabel';
+  labelInp.dataset.objIdx = objects.indexOf(obj);
+  setTimeout(() => { labelInp.focus(); labelInp.select(); }, 10);
+}
+labelInp.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); commitLabel(); }
+  if (e.key === 'Escape') { labelInp.style.display='none'; pendingAngle=null; }
+});
+
+function commitLabel() {
+  const v = labelInp.value.trim();
+  const mode = labelInp.dataset.mode;
+  labelInp.style.display = 'none';
+  if (mode === 'label') {
+    if (v) objects.push({type:'label', x:+labelInp.dataset.wx, y:+labelInp.dataset.wy, text:v});
+  } else if (mode === 'pointlabel') {
+    const i = +labelInp.dataset.objIdx;
+    if (objects[i] && v) objects[i].label = v;
+  } else if (mode === 'editlabel') {
+    const i = +labelInp.dataset.objIdx;
+    if (objects[i]) objects[i].label = v;
+  } else if (mode === 'angle') {
+    const p1raw  = {x:+labelInp.dataset.p1x, y:+labelInp.dataset.p1y};
+    const apexRaw= {x:+labelInp.dataset.apx,  y:+labelInp.dataset.apy};
+    const p2raw  = {x:+labelInp.dataset.p2x, y:+labelInp.dataset.p2y};
+    const a1 = Math.atan2(p1raw.y-apexRaw.y, p1raw.x-apexRaw.x);
+    const a2 = Math.atan2(p2raw.y-apexRaw.y, p2raw.x-apexRaw.x);
+    const diffCW  = ((a1-a2)%(2*Math.PI)+2*Math.PI)%(2*Math.PI);
+    const diffCCW = ((a2-a1)%(2*Math.PI)+2*Math.PI)%(2*Math.PI);
+    const useACW = diffCW <= diffCCW;
+    const [finalP1, finalP2] = useACW ? [p1raw, p2raw] : [p2raw, p1raw];
+    objects.push({type:'angle', p1:finalP1, apex:apexRaw, p2:finalP2, label:v});
+    pendingAngle = null;
+    setTool('angle');
+  }
+  redraw(); updateCode();
+}
+
+// Hit test
+function hitTest(wx, wy) {
+  const thresh = 10 / zoom;
+  for (let i = objects.length-1; i >= 0; i--) {
+    const o = objects[i];
+    if (o.type === 'label' || o.type === 'point') {
+      if (Math.hypot(wx-o.x, wy-o.y) < thresh*2) return o;
+    } else if (o.x1 !== undefined) {
+      if (distToSeg(wx,wy,o.x1,o.y1,o.x2,o.y2) < thresh) return o;
+    } else if (o.type === 'angle') {
+      if (Math.hypot(wx-o.apex.x, wy-o.apex.y) < thresh*3) return o;
+    }
+  }
+  return null;
+}
+function distToSeg(px,py,ax,ay,bx,by) {
+  const dx=bx-ax,dy=by-ay,len2=dx*dx+dy*dy;
+  const t = len2===0 ? 0 : Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/len2));
+  return Math.hypot(px-ax-t*dx, py-ay-t*dy);
+}
+function undo() {
+  if (pendingAngle) { pendingAngle=null; pendingAngleStep=0; setTool('angle'); redraw(); return; }
+  objects.pop(); redraw(); updateCode();
+}
+function clearAll() { objects=[]; selectedObj=null; pendingAngle=null; redraw(); updateCode(); }
+
+// Drawing
+function drawGrid() {
+  // W/H in CSS pixels (ctx is scaled by dpr via setTransform)
+  const W = canvas.width / dpr, H = canvas.height / dpr;
+  ctx.save();
+  const x0 = -panX, y0 = -panY;
+  const x1 = x0 + W/zoom, y1 = y0 + H/zoom;
+  const G = BASE_GRID;
+  const step = snapStep();
+
+  // Sub-grid at snap step (faint)
+  if (gridStep < 1) {
+    ctx.strokeStyle = 'rgba(0,0,0,0.04)';
+    ctx.lineWidth = 0.5;
+    const sx0 = Math.floor(x0/step)*step;
+    const sy0 = Math.floor(y0/step)*step;
+    for (let gx=sx0; gx<=x1; gx+=step) {
+      const cx = (gx+panX)*zoom;
+      ctx.beginPath(); ctx.moveTo(cx,0); ctx.lineTo(cx,H); ctx.stroke();
+    }
+    for (let gy=sy0; gy<=y1; gy+=step) {
+      const cy = (gy+panY)*zoom;
+      ctx.beginPath(); ctx.moveTo(0,cy); ctx.lineTo(W,cy); ctx.stroke();
+    }
+  }
+  // Full-unit lines
+  ctx.strokeStyle = 'rgba(0,0,0,0.1)';
+  ctx.lineWidth = 0.5;
+  const gx0 = Math.floor(x0/G)*G;
+  const gy0 = Math.floor(y0/G)*G;
+  for (let gx=gx0; gx<=x1; gx+=G) {
+    const cx = (gx+panX)*zoom;
+    ctx.beginPath(); ctx.moveTo(cx,0); ctx.lineTo(cx,H); ctx.stroke();
+  }
+  for (let gy=gy0; gy<=y1; gy+=G) {
+    const cy = (gy+panY)*zoom;
+    ctx.beginPath(); ctx.moveTo(0,cy); ctx.lineTo(W,cy); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawArrowHead(x1,y1,x2,y2) {
+  const angle = Math.atan2(y2-y1,x2-x1);
+  const len=11, w=4;
+  ctx.beginPath();
+  ctx.moveTo(x2,y2);
+  ctx.lineTo(x2-len*Math.cos(angle-w/len), y2-len*Math.sin(angle-w/len));
+  ctx.lineTo(x2-len*Math.cos(angle+w/len), y2-len*Math.sin(angle+w/len));
+  ctx.closePath(); ctx.fill();
+}
+
+function WC(wx,wy) { return worldToCanvas(wx,wy); }
+
+function drawObject(o, preview) {
+  ctx.save();
+  const col = preview ? 'rgba(74,127,212,0.75)' : (selectedObj===o ? '#1e40af' : '#1a1a18');
+  ctx.strokeStyle = col;
+  ctx.fillStyle   = col;
+  ctx.lineWidth   = 1.8;
+
+  if (o.type === 'line' || o.type === 'dashed') {
+    if (o.type==='dashed') ctx.setLineDash([6,4]);
+    const [ax,ay]=WC(o.x1,o.y1), [bx,by]=WC(o.x2,o.y2);
+    ctx.beginPath(); ctx.moveTo(ax,ay); ctx.lineTo(bx,by); ctx.stroke();
+    ctx.setLineDash([]);
+  } else if (o.type === 'arrow') {
+    const [ax,ay]=WC(o.x1,o.y1), [bx,by]=WC(o.x2,o.y2);
+    ctx.beginPath(); ctx.moveTo(ax,ay); ctx.lineTo(bx,by); ctx.stroke();
+    drawArrowHead(ax,ay,bx,by);
+  } else if (o.type === 'dblarrow') {
+    const [ax,ay]=WC(o.x1,o.y1), [bx,by]=WC(o.x2,o.y2);
+    ctx.beginPath(); ctx.moveTo(ax,ay); ctx.lineTo(bx,by); ctx.stroke();
+    drawArrowHead(ax,ay,bx,by);
+    drawArrowHead(bx,by,ax,ay);
+  } else if (o.type === 'point') {
+    const [ax,ay]=WC(o.x,o.y);
+    ctx.beginPath(); ctx.arc(ax,ay,3.5,0,2*Math.PI); ctx.fill();
+  } else if (o.type === 'label') {
+    const [ax,ay]=WC(o.x,o.y);
+    ctx.font = 'italic 15px Georgia,serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(o.text, ax, ay);
+  } else if (o.type === 'angle') {
+    const ap=o.apex, p1=o.p1, p2=o.p2;
+    const [apx,apy] = WC(ap.x, ap.y);
+    const a1 = Math.atan2(p1.y-ap.y, p1.x-ap.x);
+    const a2 = Math.atan2(p2.y-ap.y, p2.x-ap.x);
+    // Arc radius: fixed small value, does not scale excessively with zoom
+    const arcR = 16;
+
+    let diffCW  = ((a1 - a2) % (2*Math.PI) + 2*Math.PI) % (2*Math.PI);
+    let diffCCW = ((a2 - a1) % (2*Math.PI) + 2*Math.PI) % (2*Math.PI);
+    const useACW = diffCW <= diffCCW;
+
+    ctx.beginPath();
+    ctx.arc(apx, apy, arcR, a1, a2, useACW);
+    ctx.stroke();
+
+    if (o.label) {
+      let mid;
+      if (useACW) { mid = a1 - diffCW/2; }
+      else        { mid = a1 + diffCCW/2; }
+      // Place label OUTSIDE the arc
+      const labelR = arcR + 13;
+      const lx = apx + labelR * Math.cos(mid);
+      const ly = apy + labelR * Math.sin(mid);
+      ctx.font = 'italic 11px Georgia,serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(o.label, lx, ly);
+    }
+  } else if (o.type === 'rightangle') {
+    const dx = o.x2-o.x1, dy = o.y2-o.y1;
+    const len = Math.hypot(dx,dy);
+    if (len < 1) { ctx.restore(); return; }
+    const ux=dx/len, uy=dy/len, vx=-uy, vy=ux;
+    const s = BASE_GRID * 0.4;
+    const pa = WC(o.x1+ux*s, o.y1+uy*s);
+    const pb = WC(o.x1+ux*s+vx*s, o.y1+uy*s+vy*s);
+    const pc = WC(o.x1+vx*s, o.y1+vy*s);
+    ctx.beginPath(); ctx.moveTo(pa[0],pa[1]); ctx.lineTo(pb[0],pb[1]); ctx.lineTo(pc[0],pc[1]); ctx.stroke();
+    const [apx2,apy2] = WC(o.x1, o.y1);
+    ctx.beginPath(); ctx.arc(apx2, apy2, 2.5, 0, 2*Math.PI); ctx.fill();
+  }
+
+  // Line labels
+  if (o.label && ['line','arrow','dblarrow','dashed'].includes(o.type)) {
+    const [mx,my] = WC((o.x1+o.x2)/2, (o.y1+o.y2)/2);
+    ctx.font = 'italic 13px Georgia,serif';
+    ctx.textAlign='center'; ctx.textBaseline='bottom';
+    ctx.fillText(o.label, mx, my-6);
+  }
+  if (o.label && o.type==='point') {
+    const [ax,ay]=WC(o.x,o.y);
+    ctx.font='italic 13px Georgia,serif';
+    ctx.textAlign='left'; ctx.textBaseline='bottom';
+    ctx.fillText(o.label, ax+8, ay-4);
+  }
+
+  // Selection highlight
+  if (selectedObj===o && !preview) {
+    ctx.strokeStyle='#4a7fd4'; ctx.lineWidth=2.5; ctx.setLineDash([5,4]);
+    if (o.x1!==undefined) {
+      const [ax,ay]=WC(o.x1,o.y1),[bx,by]=WC(o.x2,o.y2);
+      ctx.beginPath(); ctx.moveTo(ax,ay); ctx.lineTo(bx,by); ctx.stroke();
+    } else {
+      const [ax,ay]=WC(o.x||0,o.y||0);
+      ctx.beginPath(); ctx.arc(ax,ay,12,0,2*Math.PI); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+  ctx.restore();
+}
+
+function drawPreview() {
+  if (!drawing) return;
+  drawObject({type:tool, x1:startX,y1:startY,x2:curX,y2:curY}, true);
+}
+
+function drawPendingAngle() {
+  if (!pendingAngle) return;
+  ctx.save();
+  ctx.fillStyle='#4a7fd4';
+  pendingAngle.forEach(p => {
+    const [ax,ay]=WC(p.x,p.y);
+    ctx.beginPath(); ctx.arc(ax,ay,5,0,2*Math.PI); ctx.fill();
+  });
+  if (pendingAngle.length===2) {
+    ctx.strokeStyle='rgba(74,127,212,0.35)'; ctx.lineWidth=1.5; ctx.setLineDash([5,4]);
+    const [ax,ay]=WC(pendingAngle[0].x,pendingAngle[0].y);
+    const [bx,by]=WC(pendingAngle[1].x,pendingAngle[1].y);
+    ctx.beginPath(); ctx.moveTo(ax,ay); ctx.lineTo(bx,by); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.restore();
+}
+
+function redraw() {
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  drawGrid();
+  objects.forEach(o => drawObject(o,false));
+  drawPendingAngle();
+  drawPreview();
+}
+
+// TikZ code generation
+function updateCode() {
+  const lines = [];
+  lines.push('\\begin{figure}[h]');
+  lines.push('  \\centering');
+  lines.push('  \\begin{tikzpicture}');
+
+  const hasAngle = objects.some(o=>o.type==='angle');
+  const hasRightAngle = objects.some(o=>o.type==='rightangle');
+  if (hasAngle) lines.push('    % Benoetigt: \\usetikzlibrary{angles,quotes}');
+  if (hasRightAngle) lines.push('    % Benoetigt: \\usetikzlibrary{arrows}');
+  if (hasAngle || hasRightAngle) lines.push('');
+
+  objects.forEach((o,i) => {
+    if (o.type==='line') {
+      const lbl = o.label ? ` node[above] {$${o.label}$}` : '';
+      lines.push(`    \\draw ${tikzCoord(o.x1,o.y1)} --${lbl} ${tikzCoord(o.x2,o.y2)};`);
+    } else if (o.type==='dashed') {
+      const lbl = o.label ? ` node[above] {$${o.label}$}` : '';
+      lines.push(`    \\draw[dashed] ${tikzCoord(o.x1,o.y1)} --${lbl} ${tikzCoord(o.x2,o.y2)};`);
+    } else if (o.type==='arrow') {
+      const lbl = o.label ? ` node[above] {$${o.label}$}` : '';
+      lines.push(`    \\draw[->] ${tikzCoord(o.x1,o.y1)} --${lbl} ${tikzCoord(o.x2,o.y2)};`);
+    } else if (o.type==='dblarrow') {
+      const lbl = o.label ? ` node[above] {$${o.label}$}` : '';
+      lines.push(`    \\draw[<->] ${tikzCoord(o.x1,o.y1)} --${lbl} ${tikzCoord(o.x2,o.y2)};`);
+    } else if (o.type==='point') {
+      const c = tikzCoord(o.x,o.y);
+      lines.push(`    \\fill ${c} circle (2pt);`);
+      if (o.label) lines.push(`    \\node[above right] at ${c} {$${o.label}$};`);
+    } else if (o.type==='label') {
+      lines.push(`    \\node at ${tikzCoord(o.x,o.y)} {$${o.text}$};`);
+    } else if (o.type==='angle') {
+      const n = i;
+      lines.push(`    \\coordinate (P${n}a) at ${tikzCoord(o.p1.x,o.p1.y)};`);
+      lines.push(`    \\coordinate (P${n}b) at ${tikzCoord(o.apex.x,o.apex.y)};`);
+      lines.push(`    \\coordinate (P${n}c) at ${tikzCoord(o.p2.x,o.p2.y)};`);
+      if (o.label) {
+        lines.push(`    \\draw pic[draw, angle radius=8mm, pic text={$${o.label}$}, pic text options={font=\\small, outer sep=2pt}] {angle = P${n}a--P${n}b--P${n}c};`);
+      } else {
+        lines.push(`    \\draw pic[draw, angle radius=8mm] {angle = P${n}a--P${n}b--P${n}c};`);
+      }
+    } else if (o.type==='rightangle') {
+      const dx=o.x2-o.x1, dy=o.y2-o.y1, len=Math.hypot(dx,dy);
+      if (len<1) return;
+      const ux=dx/len, uy=dy/len, vx=-uy, vy=ux;
+      const s = BASE_GRID * 0.4;
+      const corner = tikzCoord(o.x1, o.y1);
+      const q1=[o.x1+ux*s, o.y1+uy*s];
+      const q2=[o.x1+ux*s+vx*s, o.y1+uy*s+vy*s];
+      const q3=[o.x1+vx*s, o.y1+vy*s];
+      lines.push(`    \\fill ${corner} circle (1.5pt);`);
+      lines.push(`    \\draw ${tikzCoord(q1[0],q1[1])} -- ${tikzCoord(q2[0],q2[1])} -- ${tikzCoord(q3[0],q3[1])};`);
+    }
+  });
+
+  lines.push('  \\end{tikzpicture}');
+  lines.push(`  \\caption{${figureCaption || 'Beschriftung'}}`);
+  lines.push('  \\label{fig:tikz}');
+  lines.push('\\end{figure}');
+
+  codeEl.textContent = lines.join('\n');
+}
+
+function copyCode() {
+  navigator.clipboard.writeText(codeEl.textContent).then(() => {
+    const btn = document.getElementById('copy-btn');
+    btn.textContent = '✓ Kopiert!';
+    setTimeout(() => btn.textContent = 'Kopieren', 1800);
+  });
+}
+
+// Init
+window.addEventListener('resize', resize);
+resize();
+updateCode();
+</script>
+</body>
+</html>
